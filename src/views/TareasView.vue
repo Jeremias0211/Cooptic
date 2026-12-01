@@ -4,7 +4,6 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import Cargando from '../components/Cargando.vue'
 import EstadoBadge from '../components/EstadoBadge.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import Modal from '../components/Modal.vue'
 import Campo from '../components/Campo.vue'
 import { api } from '../services/api'
@@ -81,7 +80,6 @@ async function cambiarEstado(t, estado) {
         <p>Seguimiento para el KPI de cumplimiento. Integrantes identificados con códigos internos.</p>
       </div>
       <div class="acciones">
-        <EtiquetaPrueba />
         <button v-if="gestiona" class="primario" @click="abrir()">+ Nueva tarea</button>
       </div>
     </div>

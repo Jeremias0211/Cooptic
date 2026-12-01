@@ -2,6 +2,7 @@
 // Las operaciones que cambian stock usan funciones SQL (RPC) para que sean
 // atómicas y para que los permisos se controlen en la base de datos.
 import { supabase, DOMINIO_DNI } from './supabase'
+import { hoyISO } from '../utils/fechas'
 
 // ---------- utilidades ----------
 function traducir(error) {
@@ -9,6 +10,7 @@ function traducir(error) {
   if (m.includes('Invalid login credentials')) return 'Usuario o contraseña incorrectos.'
   if (m.includes('row-level security') || m.includes('permission denied')) return 'No tenés permiso para realizar esta operación.'
   if (m.includes('duplicate key')) return 'Ya existe un registro con ese dato (código o DNI repetido).'
+  if (m.includes('violates check constraint')) return 'Los datos no cumplen las reglas del sistema (cantidad, fecha o formato fuera de rango).'
   if (m.includes('Failed to fetch')) return 'No hay conexión con el servidor. Revisá tu internet.'
   return m
 }
@@ -60,10 +62,6 @@ export async function cerrarSesion() {
   await supabase.auth.signOut()
 }
 
-export async function usuariosDePrueba() {
-  return [] // en modo Supabase no hay selector de usuarios de prueba
-}
-
 // ---------- talleres y categorías ----------
 export async function listarTalleres() {
   return ok(await supabase.from('talleres').select('*').order('nombre'))
@@ -85,22 +83,14 @@ export async function listarHerramientas() {
   const filas = ok(await supabase.from('herramientas').select('*, categoria:categorias(nombre), taller:talleres(nombre)').order('codigo'))
   return filas.map(({ categoria, taller, ...h }) => ({ ...h, categoria_nombre: categoria?.nombre || '—', taller_nombre: taller?.nombre || '—' }))
 }
+// Alta y edición en un solo paso dentro de la base (guardar_herramienta): conserva las
+// unidades prestadas o fuera de stock aunque alguien preste mientras se edita.
 export async function guardarHerramienta(h) {
-  const fila = {
-    codigo: h.codigo, nombre: h.nombre, tipo: h.tipo, categoria_id: h.categoria_id, taller_id: h.taller_id,
-    cantidad_total: h.cantidad_total, stock_minimo: h.stock_minimo, estado_general: h.estado_general, ubicacion: h.ubicacion
-  }
-  if (h.id) {
-    // Se mantiene la cantidad prestada/fuera de stock y se ajusta la disponible
-    const actual = ok(await supabase.from('herramientas').select('cantidad_total, cantidad_disponible').eq('id', h.id).single())
-    const prestadas = actual.cantidad_total - actual.cantidad_disponible
-    if (h.cantidad_total < prestadas) throw new Error(`No se puede bajar el total a menos de ${prestadas} (unidades prestadas o fuera de stock).`)
-    fila.cantidad_disponible = h.cantidad_total - prestadas
-    ok(await supabase.from('herramientas').update(fila).eq('id', h.id))
-  } else {
-    fila.cantidad_disponible = h.cantidad_total
-    ok(await supabase.from('herramientas').insert(fila))
-  }
+  return ok(await supabase.rpc('guardar_herramienta', {
+    p_id: h.id || null, p_codigo: h.codigo, p_nombre: h.nombre, p_tipo: h.tipo, p_categoria: h.categoria_id,
+    p_taller: h.taller_id, p_total: h.cantidad_total, p_minimo: h.stock_minimo, p_estado: h.estado_general,
+    p_ubicacion: h.ubicacion || ''
+  }))
 }
 export async function cambiarActivoHerramienta(id, activo) {
   ok(await supabase.from('herramientas').update({ activo }).eq('id', id))
@@ -114,12 +104,38 @@ export async function listarUsuarios() {
   return ok(await supabase.from('perfiles').select('*').order('nombre'))
 }
 export async function guardarUsuario(u) {
-  if (!u.id) {
-    // Crear cuentas requiere la clave de administración de Supabase, que no puede estar en el cliente.
-    throw new Error('Las cuentas nuevas se crean desde el panel de Supabase (Authentication → Add user). Luego aparecen acá para asignarles rol y activarlas.')
-  }
+  if (!u.id) return crearUsuario(u)
   const fila = { nombre: u.nombre, dni: u.dni, rol: u.rol, curso: u.curso || null, cursos: u.cursos || [], taller_id: u.taller_id || null, activo: u.activo }
   ok(await supabase.from('perfiles').update(fila).eq('id', u.id))
+}
+
+// Crear cuentas y cambiar contraseñas necesita la clave de administración de Supabase,
+// que no puede estar en la página: lo hace la función del servidor "admin-usuarios"
+// (supabase/functions/admin-usuarios), que además controla que quien llama sea administrador.
+async function adminUsuarios(cuerpo) {
+  const { data, error } = await supabase.functions.invoke('admin-usuarios', { body: cuerpo })
+  if (error) {
+    let mensaje = ''
+    try {
+      mensaje = (await error.context.json()).error
+    } catch {
+      // sin cuerpo JSON: no se pudo llegar a la función
+    }
+    if (!mensaje && error.name === 'FunctionsFetchError') {
+      mensaje = 'No se pudo contactar al servidor de usuarios. Revisá tu internet o que la función "admin-usuarios" esté publicada en Supabase.'
+    }
+    throw new Error(mensaje || traducir(error))
+  }
+  return data
+}
+export async function crearUsuario(u) {
+  return adminUsuarios({
+    accion: 'crear', nombre: u.nombre, dni: u.dni, contrasena: u.contrasena, rol: u.rol,
+    curso: u.curso, cursos: u.cursos, taller_id: u.taller_id, activo: u.activo
+  })
+}
+export async function cambiarContrasena(id, contrasena) {
+  return adminUsuarios({ accion: 'cambiar_contrasena', id, contrasena })
 }
 
 // ---------- préstamos ----------
@@ -318,7 +334,8 @@ export async function guardarTarea({ id, codigo_integrante, comision, descripcio
   ok(id ? await supabase.from('tareas').update(fila).eq('id', id) : await supabase.from('tareas').insert(fila))
 }
 export async function cambiarEstadoTarea(id, estado) {
-  const fecha_completada = estado === 'completada' ? new Date().toISOString().slice(0, 10) : null
+  // Fecha local (toISOString daría la fecha UTC: de 21 a 24 h ya sería "mañana")
+  const fecha_completada = estado === 'completada' ? hoyISO() : null
   ok(await supabase.from('tareas').update({ estado, fecha_completada }).eq('id', id))
 }
 
@@ -334,8 +351,4 @@ export async function guardarActa({ id, fecha, participantes, temas, decisiones,
 // ---------- KPI ----------
 export async function conteosKpi(mes) {
   return ok(await supabase.rpc('kpi_mes', { p_mes: mes + '-01' }))
-}
-
-export async function reiniciarDatosDePrueba() {
-  throw new Error('En modo Supabase los datos de prueba se cargan con supabase/seed.sql.')
 }

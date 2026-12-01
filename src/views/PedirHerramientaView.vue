@@ -5,7 +5,6 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import Cargando from '../components/Cargando.vue'
 import Campo from '../components/Campo.vue'
 import EstadoBadge from '../components/EstadoBadge.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import { api } from '../services/api'
 import { sesion } from '../store/sesion'
 import { ejecutar, confirmar } from '../store/ui'
@@ -98,7 +97,6 @@ function textoVigencia(s) {
         <h1>Pedir herramienta</h1>
         <p>Pedí lo que necesitás y elegí al docente que te autoriza. Ya no hace falta la notita en papel.</p>
       </div>
-      <EtiquetaPrueba />
     </div>
 
     <Cargando v-if="cargando" />

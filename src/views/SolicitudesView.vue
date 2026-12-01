@@ -3,7 +3,6 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Cargando from '../components/Cargando.vue'
 import EstadoBadge from '../components/EstadoBadge.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import Modal from '../components/Modal.vue'
 import Campo from '../components/Campo.vue'
 import { api } from '../services/api'
@@ -117,7 +116,6 @@ async function guardarRechazo() {
         <p v-else>Pedidos de docentes para sus clases. Atender abre el formulario de préstamo ya completado.</p>
       </div>
       <div class="acciones">
-        <EtiquetaPrueba />
         <button v-if="tiene('crearSolicitudPrestamo')" class="primario" @click="abrirNueva">+ Nueva solicitud</button>
       </div>
     </div>

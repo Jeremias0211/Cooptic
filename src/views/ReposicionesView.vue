@@ -3,7 +3,6 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import Cargando from '../components/Cargando.vue'
 import EstadoBadge from '../components/EstadoBadge.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import Modal from '../components/Modal.vue'
 import Campo from '../components/Campo.vue'
 import { api } from '../services/api'
@@ -104,7 +103,6 @@ async function guardarCambio() {
         <p v-else>Pedidos de reposición de herramientas y materiales.</p>
       </div>
       <div class="acciones">
-        <EtiquetaPrueba />
         <button v-if="tiene('crearReposicion')" class="primario" @click="abrirNueva">+ Pedir reposición</button>
       </div>
     </div>

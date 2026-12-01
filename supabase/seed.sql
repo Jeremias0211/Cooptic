@@ -1,5 +1,7 @@
 -- =====================================================================
 -- CoopTIC · DATOS DE PRUEBA (ficticios) para Supabase
+-- ⚠ SOLO en un proyecto de Supabase de PRUEBAS. NUNCA en la base real de la escuela:
+--   carga herramientas, préstamos y personas inventadas que se mezclarían con los datos reales.
 -- Ejecutar DESPUÉS de schema.sql, en Supabase → SQL Editor.
 --
 -- PARTE A: catálogo, tareas y actas (no necesita usuarios).

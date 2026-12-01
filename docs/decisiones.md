@@ -27,8 +27,8 @@ recorrido de los wireframes: el pañolero entra, ve activos y vencidos en el pan
 ## 4. Navegación y roles
 
 Cada ruta declara el permiso que necesita (`router/index.js`) y el menú muestra solo las secciones
-del rol (`services/permisos.js`). **En el modo demo los cuatro roles están simulados**: se elige un
-usuario de prueba sin contraseña, y el aviso amarillo de arriba lo indica en todas las pantallas.
+del rol (`services/permisos.js`). Cada persona ingresa con su DNI y contraseña; la cuenta y el rol
+los define el administrador. Los mismos permisos se aplican en la base de datos (RLS, punto 15).
 
 ## 5. Formularios y validación
 
@@ -39,8 +39,8 @@ de cada campo. La base de datos repite estas reglas con `check` y en las funcion
 
 ## 6. Datos de prueba
 
-`src/data/datosPrueba.js` y `supabase/seed.sql` tienen personas y movimientos ficticios.
-Cada listado muestra la etiqueta "Datos de prueba" en modo demo.
+La aplicación ya no tiene modo demo: siempre trabaja con la base real. `supabase/seed.sql` carga
+personas y movimientos ficticios y se usa **solo en un proyecto de Supabase de pruebas**, nunca en el de la escuela.
 
 ## 7. Celular y computadora
 
@@ -85,10 +85,11 @@ incidencia abierta/resuelta, tarea pendiente/atrasada/completada/cancelada.
 Sí. Varios usuarios en distintos dispositivos comparten los mismos datos, las contraseñas deben
 guardarse cifradas y los permisos deben aplicarse aunque alguien modifique la página.
 Se usa **Supabase** como backend (PostgreSQL + Auth + políticas RLS), sin programar un servidor propio.
+La única pieza que corre fuera de la base es la función `admin-usuarios` (Supabase Edge Function),
+porque crear cuentas necesita la clave de administración y esa clave no puede estar en la página.
 
-El **modo demo** funciona sin backend: guarda todo en `localStorage`. Limitaciones:
-los datos quedan solo en ese navegador, no los ven otras personas, se pierden al borrar el navegador,
-no hay contraseñas y los permisos solo se controlan en el código del cliente.
+Al principio existía un modo demo sin backend (datos en `localStorage`). Se quitó porque los datos
+quedaban solo en un navegador, no había contraseñas y los permisos dependían del código del cliente.
 
 ## 12. Tablas, claves y relaciones
 
@@ -108,15 +109,21 @@ Claves primarias numéricas autoincrementales; `perfiles` usa el UUID de la cuen
 
 ## 13. Script SQL
 
-`supabase/schema.sql` crea todo y se puede volver a ejecutar. `supabase/seed.sql` carga los registros simulados.
-Ambos se probaron en PostgreSQL 16 simulando el entorno de Supabase.
+`supabase/schema.sql` crea todo en una base nueva; si la base ya tiene usuarios o herramientas se detiene
+sin borrar nada. Las bases en uso se actualizan con los archivos `migracion_*.sql`, que no borran datos.
+`supabase/seed.sql` carga los registros simulados (solo en un proyecto de pruebas).
+
+La base fija la zona horaria de Argentina: sin eso, de 21 a 24 h "hoy" ya era el día siguiente (UTC)
+y fallaban las autorizaciones de clase y las fechas de devolución.
 
 ## 14. Conexión con Supabase
 
-`services/api.js` elige la fuente de datos: si existe `.env` usa `supabaseApi.js` (consultas a la base);
-si no, `demoApi.js`. Las vistas no cambian. Las operaciones que mueven stock (prestar, devolver, cancelar,
-registrar o resolver incidencias, recibir reposición) son funciones SQL llamadas con `supabase.rpc()`:
-se ejecutan completas o no se ejecutan, y bloquean la fila para que dos pañoleros no presten la última unidad a la vez.
+Las vistas usan `services/api.js`, que expone las consultas de `supabaseApi.js`. Las operaciones que
+mueven stock (prestar, devolver, cancelar, registrar o resolver incidencias, recibir reposición, ajustar
+stock, alta y edición de herramientas) son funciones SQL llamadas con `supabase.rpc()`: se ejecutan
+completas o no se ejecutan, y bloquean la fila para que dos pañoleros no presten la última unidad a la vez.
+Las cantidades de stock no se pueden modificar con un update directo (permisos por columna), y el ajuste
+manual no deja cargar más unidades de las que hay en el pañol: así una devolución nunca queda trabada.
 
 ## 15. Autenticación y permisos sobre los datos
 
@@ -127,8 +134,11 @@ el alumno solo lee sus préstamos, el docente los de sus cursos, el pañolero op
 resuelve incidencias ni cambia roles, y solo el administrador modifica usuarios, herramientas y configuración.
 El KPI se calcula con una función que devuelve solo cantidades, sin datos personales.
 
-Crear cuentas nuevas requiere la clave `service_role`, que no puede estar en el cliente; por eso
-las cuentas se crean desde el panel de Supabase y la app solo asigna rol y activa.
+Crear cuentas nuevas requiere la clave `service_role`, que no puede estar en el cliente. Por eso el alta
+la hace la función del servidor `admin-usuarios`: verifica la sesión, controla que quien llama sea un
+**administrador activo** y recién ahí crea la cuenta (DNI + contraseña inicial) con su rol. La misma función
+permite al admin cambiar la contraseña de alguien que se la olvidó. El registro público está desactivado.
+Un trigger impide que el administrador se quite su propio rol o que la escuela se quede sin ningún admin activo.
 
 ## 16. Mensajes y seguridad
 

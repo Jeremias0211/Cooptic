@@ -43,12 +43,14 @@ igual que "vencido" en los préstamos. Nada se borra: solo cambia el estado.
 
 ## Instalación en Supabase
 
-- Base nueva: ejecutar supabase/schema.sql y después supabase/seed.sql (ya incluyen todo).
-- Base que ya existe: ejecutar UNA vez supabase/migracion_autorizacion_docente.sql (no borra datos).
+- Base nueva: ejecutar supabase/schema.sql (ya incluye todo).
+- Base que ya existe: ejecutar UNA vez supabase/migracion_autorizacion_docente.sql y después
+  supabase/migracion_correcciones.sql (no borran datos).
 
-## Cómo probarlo en modo demo
+## Cómo probarlo
 
-Si ya habías usado el modo demo, la base de prueba se regenera sola (cambió a la versión v2).
+En un proyecto de Supabase de PRUEBAS (nunca en la base real), con supabase/seed.sql cargado
+(partes A y B) para tener las personas y pedidos de ejemplo que se usan abajo.
 
 Alumno · Tomás Martínez (DNI 47111222, 5°1)
 1. Entrar → menú "Pedir herramienta".

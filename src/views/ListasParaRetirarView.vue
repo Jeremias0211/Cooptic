@@ -6,7 +6,6 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import Cargando from '../components/Cargando.vue'
 import Campo from '../components/Campo.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import EstadoBadge from '../components/EstadoBadge.vue'
 import { api } from '../services/api'
 import { ESTADO_SOLICITUD } from '../services/permisos'
@@ -133,7 +132,6 @@ function entregar(f) {
         <h1>Listas para retirar</h1>
         <p>Pedidos de alumnos autorizados por un docente. Buscá por DNI o por el código que muestra el alumno.</p>
       </div>
-      <EtiquetaPrueba />
     </div>
 
     <form class="tarjeta formulario" novalidate @submit.prevent="buscar">

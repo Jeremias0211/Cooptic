@@ -2,10 +2,9 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import Cargando from '../components/Cargando.vue'
 import EstadoBadge from '../components/EstadoBadge.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import Modal from '../components/Modal.vue'
 import Campo from '../components/Campo.vue'
-import { api, MODO_DEMO } from '../services/api'
+import { api } from '../services/api'
 import { sesion } from '../store/sesion'
 import { ejecutar } from '../store/ui'
 import { ROLES } from '../services/permisos'
@@ -51,33 +50,71 @@ function abrir(u = null) {
   Object.assign(form, u
     ? { ...u, cursosTexto: (u.cursos || []).join(', ') }
     : { id: null, nombre: '', dni: '', rol: 'alumno', curso: '', cursosTexto: '', taller_id: '', activo: true })
+  form.contrasena = ''
+  form.contrasena2 = ''
   errores.value = {}
   modal.value = true
 }
 
+// Contraseña: mínimo 8 caracteres y repetida igual (la usa la persona para ingresar con su DNI)
+function erroresContrasena(clave, repetida) {
+  return {
+    contrasena: [v.obligatorio(clave, 'La contraseña'), v.largo(clave, { min: 8, max: 72, nombre: 'La contraseña' })],
+    contrasena2: [clave !== repetida ? 'Las contraseñas no coinciden.' : '']
+  }
+}
+
 async function guardar() {
   const cursos = form.cursosTexto.split(',').map((c) => c.trim()).filter(Boolean)
+  const nuevo = !form.id
   errores.value = v.juntarErrores({
     nombre: [v.obligatorio(form.nombre, 'El nombre'), v.largo(form.nombre, { min: 3, max: 80, nombre: 'El nombre' })],
     dni: [v.dni(form.dni)],
     rol: [v.unoDe(form.rol, Object.keys(ROLES), 'El rol')],
     curso: form.rol === 'alumno' ? [v.obligatorio(form.curso, 'El curso')] : [],
-    cursosTexto: form.rol === 'docente' && !cursos.length ? ['Indicá al menos un curso.'] : []
+    cursosTexto: form.rol === 'docente' && !cursos.length ? ['Indicá al menos un curso.'] : [],
+    ...(nuevo ? erroresContrasena(form.contrasena, form.contrasena2) : {})
   })
   if (Object.keys(errores.value).length) return
   guardando.value = true
+  const dni = String(form.dni).trim()
   const datos = {
-    id: form.id, nombre: form.nombre.trim(), dni: String(form.dni).trim(), rol: form.rol, activo: form.activo,
+    id: form.id, nombre: form.nombre.trim(), dni, rol: form.rol, activo: form.activo,
     curso: form.rol === 'alumno' ? form.curso.trim() : null,
     cursos: form.rol === 'docente' ? cursos : [],
-    taller_id: form.taller_id ? Number(form.taller_id) : null
+    taller_id: form.taller_id ? Number(form.taller_id) : null,
+    contrasena: nuevo ? form.contrasena : undefined
   }
-  const ok = await ejecutar(() => api.guardarUsuario(datos), form.id ? 'Usuario actualizado.' : 'Usuario creado.')
+  const ok = await ejecutar(
+    () => api.guardarUsuario(datos),
+    nuevo ? `Usuario creado. Ingresa con el DNI ${dni} y la contraseña que le asignaste.` : 'Usuario actualizado.'
+  )
   guardando.value = false
   if (ok) {
     modal.value = false
     cargar()
   }
+}
+
+// Cambiar la contraseña de alguien que se la olvidó (los correos son ficticios: no hay recuperación por mail)
+const modalClave = ref(false)
+const clave = reactive({ id: null, nombre: '', contrasena: '', contrasena2: '' })
+const erroresClave = ref({})
+
+function abrirClave() {
+  Object.assign(clave, { id: form.id, nombre: form.nombre, contrasena: '', contrasena2: '' })
+  erroresClave.value = {}
+  modal.value = false
+  modalClave.value = true
+}
+
+async function guardarClave() {
+  erroresClave.value = v.juntarErrores(erroresContrasena(clave.contrasena, clave.contrasena2))
+  if (Object.keys(erroresClave.value).length) return
+  guardando.value = true
+  const ok = await ejecutar(() => api.cambiarContrasena(clave.id, clave.contrasena), `Contraseña de ${clave.nombre} actualizada.`)
+  guardando.value = false
+  if (ok) modalClave.value = false
 }
 </script>
 
@@ -89,14 +126,13 @@ async function guardar() {
         <p>Solo el administrador crea usuarios o cambia roles. Los usuarios no se borran: se desactivan.</p>
       </div>
       <div class="acciones">
-        <EtiquetaPrueba />
         <button class="primario" @click="abrir()">+ Nuevo usuario</button>
       </div>
     </div>
 
-    <div v-if="!MODO_DEMO" class="aviso info">
-      Las cuentas (correo y contraseña) se crean desde el panel de Supabase → Authentication. Al crearse aparecen acá como
-      <strong>alumno inactivo</strong>, y desde esta pantalla se les asigna rol y se activan. Así ninguna clave de administración queda en la aplicación.
+    <div class="aviso info">
+      Cada persona ingresa con su <strong>DNI</strong> y la <strong>contraseña inicial</strong> que le asignes acá.
+      Si alguien se la olvida, entrá a <em>Editar</em> → <em>Cambiar contraseña</em>.
     </div>
 
     <div class="filtros">
@@ -162,13 +198,40 @@ async function guardar() {
             </select>
           </Campo>
         </div>
+        <div v-if="!form.id" class="fila-campos">
+          <Campo etiqueta="Contraseña inicial" para="u-p" :error="errores.contrasena" obligatorio ayuda="Mínimo 8 caracteres">
+            <input id="u-p" v-model="form.contrasena" type="password" autocomplete="new-password" maxlength="72" />
+          </Campo>
+          <Campo etiqueta="Repetir contraseña" para="u-p2" :error="errores.contrasena2" obligatorio>
+            <input id="u-p2" v-model="form.contrasena2" type="password" autocomplete="new-password" maxlength="72" />
+          </Campo>
+        </div>
         <label style="display: flex; gap: 0.5rem; align-items: center">
           <input v-model="form.activo" type="checkbox" style="width: auto; min-height: auto" :disabled="form.id === sesion.usuario.id" />
           Usuario activo (puede ingresar al sistema)
         </label>
         <div class="acciones">
+          <button v-if="form.id" type="button" @click="abrirClave">Cambiar contraseña</button>
           <button type="button" @click="modal = false">Cancelar</button>
-          <button class="primario" type="submit" :disabled="guardando">{{ guardando ? 'Guardando…' : 'Guardar' }}</button>
+          <button class="primario" type="submit" :disabled="guardando">{{ guardando ? 'Guardando…' : (form.id ? 'Guardar' : 'Crear usuario') }}</button>
+        </div>
+      </form>
+    </Modal>
+
+    <Modal v-if="modalClave" :titulo="`Cambiar contraseña · ${clave.nombre}`" @cerrar="modalClave = false">
+      <form class="formulario" novalidate @submit.prevent="guardarClave">
+        <p class="suave">La persona va a ingresar con su DNI y esta contraseña nueva. La anterior deja de funcionar.</p>
+        <div class="fila-campos">
+          <Campo etiqueta="Contraseña nueva" para="c-p" :error="erroresClave.contrasena" obligatorio ayuda="Mínimo 8 caracteres">
+            <input id="c-p" v-model="clave.contrasena" type="password" autocomplete="new-password" maxlength="72" />
+          </Campo>
+          <Campo etiqueta="Repetir contraseña" para="c-p2" :error="erroresClave.contrasena2" obligatorio>
+            <input id="c-p2" v-model="clave.contrasena2" type="password" autocomplete="new-password" maxlength="72" />
+          </Campo>
+        </div>
+        <div class="acciones">
+          <button type="button" @click="modalClave = false">Cancelar</button>
+          <button class="primario" type="submit" :disabled="guardando">{{ guardando ? 'Guardando…' : 'Cambiar contraseña' }}</button>
         </div>
       </form>
     </Modal>

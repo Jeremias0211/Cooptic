@@ -7,7 +7,6 @@ import Cargando from '../components/Cargando.vue'
 import Campo from '../components/Campo.vue'
 import Modal from '../components/Modal.vue'
 import EstadoBadge from '../components/EstadoBadge.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import { api } from '../services/api'
 import { sesion } from '../store/sesion'
 import { ejecutar, confirmar, avisar } from '../store/ui'
@@ -123,7 +122,6 @@ async function guardarRechazo() {
         <p>Pedidos de alumnos de tus cursos ({{ sesion.usuario.cursos.join(', ') }}). Reemplaza la notita firmada en papel.</p>
       </div>
       <div class="acciones">
-        <EtiquetaPrueba />
         <RouterLink to="/autorizaciones-clase" class="boton">Autorizar a toda la clase</RouterLink>
       </div>
     </div>
