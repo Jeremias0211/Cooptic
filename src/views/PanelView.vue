@@ -2,7 +2,6 @@
 import { ref, computed, onMounted } from 'vue'
 import Cargando from '../components/Cargando.vue'
 import EstadoBadge from '../components/EstadoBadge.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import { api } from '../services/api'
 import { sesion, tiene } from '../store/sesion'
 import { estadoPrestamo, estadoStock, estadoSolicitud } from '../utils/estados'
@@ -135,7 +134,6 @@ function diasRestantes(p) {
       <section class="tarjeta">
         <div class="encabezado">
           <h2>{{ rol === 'alumno' ? 'Mis préstamos pendientes' : 'Préstamos activos y vencidos' }}</h2>
-          <EtiquetaPrueba />
         </div>
         <div class="tabla-envoltorio">
           <table class="tabla-responsive">

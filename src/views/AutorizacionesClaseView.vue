@@ -5,7 +5,6 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import Cargando from '../components/Cargando.vue'
 import Campo from '../components/Campo.vue'
 import EstadoBadge from '../components/EstadoBadge.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import { api } from '../services/api'
 import { sesion } from '../store/sesion'
 import { ejecutar, confirmar } from '../store/ui'
@@ -87,7 +86,6 @@ async function cancelar(a) {
         <h1>Autorizaciones de clase</h1>
         <p>Autorizá a todo un curso a retirar una herramienta un día determinado, sin que cada alumno tenga que pedirla.</p>
       </div>
-      <EtiquetaPrueba />
     </div>
 
     <Cargando v-if="cargando" />

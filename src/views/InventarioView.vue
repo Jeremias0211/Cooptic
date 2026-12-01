@@ -2,7 +2,6 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import Cargando from '../components/Cargando.vue'
 import EstadoBadge from '../components/EstadoBadge.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import Modal from '../components/Modal.vue'
 import Campo from '../components/Campo.vue'
 import { api } from '../services/api'
@@ -130,7 +129,6 @@ async function guardarAjuste() {
         <p>Herramientas y materiales de los talleres.</p>
       </div>
       <div class="acciones">
-        <EtiquetaPrueba />
         <button v-if="puedeEditar" class="primario" @click="abrirFormulario()">+ Nueva herramienta</button>
       </div>
     </div>

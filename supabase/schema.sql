@@ -3,7 +3,8 @@
 -- Estructura de la base de datos para Supabase (PostgreSQL)
 --
 -- Cómo usarlo: Supabase → SQL Editor → pegar este archivo completo → Run.
--- Se puede volver a ejecutar: primero borra lo que existe (¡borra datos!).
+-- SOLO PARA UNA BASE NUEVA. Si ya hay usuarios o herramientas cargadas, el archivo
+-- se detiene sin tocar nada (para actualizar una base en uso están los archivos migracion_*.sql).
 --
 -- Contenido:
 --   1. Tablas, claves y relaciones
@@ -17,6 +18,30 @@
 --   alumno pide → docente autoriza (código de 4 caracteres, vale 48 h) → pañolero entrega.
 -- Para agregarla a una base que ya existe sin borrar datos: migracion_autorizacion_docente.sql
 -- =====================================================================
+
+-- Protección: si la base ya está en uso, NO se borra nada.
+do $$
+declare
+  v_tabla text;
+  v_hay boolean;
+begin
+  foreach v_tabla in array array['public.perfiles', 'public.herramientas'] loop
+    if to_regclass(v_tabla) is not null then
+      execute format('select exists (select 1 from %s)', v_tabla) into v_hay; -- dinámico: la tabla puede no existir
+      if v_hay then
+        raise exception 'La base ya tiene datos: schema.sql los BORRARÍA. Para actualizarla ejecutá los archivos supabase/migracion_*.sql.';
+      end if;
+    end if;
+  end loop;
+end $$;
+
+-- "Hoy" es el día de Argentina, no el de UTC (sin esto, de 21 a 24 h la base ya cree que es mañana).
+-- Vale para las conexiones nuevas; además cada función fija su zona horaria (ver el final del archivo).
+do $$
+begin
+  execute format('alter database %I set timezone to %L', current_database(), 'America/Argentina/Buenos_Aires');
+end $$;
+set timezone to 'America/Argentina/Buenos_Aires';
 
 drop table if exists actas, tareas, solicitudes_reposicion, solicitudes_prestamo,
   incidencias, devoluciones, prestamos, autorizaciones_clase, herramientas, perfiles, categorias, talleres cascade;
@@ -274,6 +299,27 @@ drop trigger if exists al_crear_usuario on auth.users;
 create trigger al_crear_usuario after insert on auth.users
   for each row execute function crear_perfil();
 
+-- Siempre tiene que quedar al menos un administrador activo, y nadie puede quitarse
+-- a sí mismo el rol de administrador ni desactivarse desde la app.
+create or replace function proteger_admin() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if old.rol = 'admin' and old.activo and (new.rol <> 'admin' or not new.activo) then
+    if auth.uid() = old.id then
+      raise exception 'No podés quitarte el rol de administrador ni desactivarte.';
+    end if;
+    perform 1 from perfiles where rol = 'admin' and activo for update; -- evita que dos admins se saquen el rol a la vez
+    if not exists (select 1 from perfiles where rol = 'admin' and activo and id <> old.id) then
+      raise exception 'Tiene que quedar al menos un administrador activo.';
+    end if;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists perfiles_proteger_admin on perfiles;
+create trigger perfiles_proteger_admin before update on perfiles
+  for each row execute function proteger_admin();
+
 -- =====================================================================
 -- 4. OPERACIONES (RPC) — se llaman desde Vue con supabase.rpc(...)
 -- Cada una valida el rol, bloquea la fila y mantiene el stock coherente.
@@ -454,14 +500,74 @@ begin
   where id = p_incidencia;
 end $$;
 
+-- Unidades que están FUERA del stock disponible por un motivo registrado:
+-- prestadas (préstamos activos) + rotas o perdidas sin resolver (incidencias abiertas).
+-- Regla que se mantiene siempre: disponible + fuera_de_stock <= total.
+create or replace function unidades_fuera(p_herramienta bigint) returns int
+language sql stable security definer set search_path = public as $$
+  select (select coalesce(sum(cantidad), 0) from prestamos where herramienta_id = p_herramienta and estado = 'activo')
+       + (select coalesce(sum(cantidad), 0) from incidencias where herramienta_id = p_herramienta and estado = 'abierta')
+$$;
+
+-- El pañolero solo puede tocar stock disponible y estado (no código, nombre ni total).
+-- No deja poner más disponibles que las que realmente están en el pañol: si no, al
+-- devolverse lo prestado el stock superaría el total y la devolución quedaría trabada.
 create or replace function ajustar_stock(p_herramienta bigint, p_disponible int, p_estado text) returns void
 language plpgsql security definer set search_path = public as $$
+declare
+  h herramientas%rowtype;
+  v_fuera int;
 begin
-  -- El pañolero solo puede tocar stock disponible y estado (no código, nombre ni total)
   perform exigir_rol('admin', 'panolero');
-  update herramientas set cantidad_disponible = p_disponible, estado_general = p_estado
-  where id = p_herramienta and activo;
+  select * into h from herramientas where id = p_herramienta and activo for update;
   if not found then raise exception 'La herramienta no existe o está dada de baja.'; end if;
+  if p_estado is null or p_estado not in ('bueno', 'regular', 'en_reparacion', 'fuera_de_servicio') then
+    raise exception 'Estado no válido.';
+  end if;
+  v_fuera := unidades_fuera(p_herramienta);
+  if p_disponible is null or p_disponible < 0 or p_disponible > h.cantidad_total - v_fuera then
+    raise exception 'La cantidad disponible debe estar entre 0 y % (de % en total, % están prestadas o con rotura/pérdida sin resolver).',
+      greatest(h.cantidad_total - v_fuera, 0), h.cantidad_total, v_fuera;
+  end if;
+  update herramientas set cantidad_disponible = p_disponible, estado_general = p_estado where id = p_herramienta;
+end $$;
+
+-- Alta y modificación de herramientas (solo admin), en un solo paso y con la fila bloqueada:
+-- si alguien presta mientras el admin edita, no se pisan los números.
+-- Al editar se conserva lo que está fuera del pañol y se recalcula la cantidad disponible.
+create or replace function guardar_herramienta(
+  p_id bigint, p_codigo text, p_nombre text, p_tipo text, p_categoria bigint, p_taller bigint,
+  p_total int, p_minimo int, p_estado text, p_ubicacion text
+) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  h herramientas%rowtype;
+  v_fuera int;
+  v_id bigint;
+begin
+  perform exigir_rol('admin');
+  if p_total is null or p_total < 1 then raise exception 'La cantidad total debe ser al menos 1.'; end if;
+
+  if p_id is null then
+    insert into herramientas (codigo, nombre, tipo, categoria_id, taller_id, cantidad_total, cantidad_disponible, stock_minimo, estado_general, ubicacion)
+    values (p_codigo, p_nombre, coalesce(p_tipo, 'herramienta'), p_categoria, p_taller, p_total, p_total,
+            coalesce(p_minimo, 1), coalesce(p_estado, 'bueno'), nullif(trim(p_ubicacion), ''))
+    returning id into v_id;
+    return v_id;
+  end if;
+
+  select * into h from herramientas where id = p_id for update;
+  if not found then raise exception 'La herramienta no existe.'; end if;
+  v_fuera := h.cantidad_total - h.cantidad_disponible;
+  if p_total < v_fuera then
+    raise exception 'No se puede bajar el total a menos de % (unidades prestadas o fuera de stock).', v_fuera;
+  end if;
+  update herramientas
+  set codigo = p_codigo, nombre = p_nombre, tipo = coalesce(p_tipo, 'herramienta'), categoria_id = p_categoria,
+      taller_id = p_taller, cantidad_total = p_total, cantidad_disponible = p_total - v_fuera,
+      stock_minimo = coalesce(p_minimo, 1), estado_general = coalesce(p_estado, 'bueno'), ubicacion = nullif(trim(p_ubicacion), '')
+  where id = p_id;
+  return p_id;
 end $$;
 
 create or replace function actualizar_reposicion(p_reposicion bigint, p_estado text, p_respuesta text default '')
@@ -593,11 +699,19 @@ begin
 end $$;
 
 -- El alumno solo puede CANCELAR su solicitud: si intenta cambiar otro dato, se rechaza.
+-- El pañolero solo puede cambiar estado, respuesta y préstamo vinculado (atender o rechazar),
+-- no la herramienta, la cantidad ni quién la pidió.
 create or replace function proteger_solicitud_alumno() returns trigger
 language plpgsql security definer set search_path = public as $$
+declare
+  v_rol text := mi_rol();
+  v_libres text[] := array['estado', 'respuesta', 'prestamo_id'];
 begin
-  if mi_rol() = 'alumno' and (to_jsonb(new) - 'estado') <> (to_jsonb(old) - 'estado') then
+  if v_rol = 'alumno' and (to_jsonb(new) - 'estado') <> (to_jsonb(old) - 'estado') then
     raise exception 'Solo podés cancelar tu solicitud, no modificarla.';
+  end if;
+  if v_rol = 'panolero' and (to_jsonb(new) - v_libres) <> (to_jsonb(old) - v_libres) then
+    raise exception 'El pañol solo puede atender o rechazar la solicitud, no modificar sus datos.';
   end if;
   return new;
 end $$;
@@ -608,7 +722,7 @@ create trigger solicitud_alumno_solo_cancela before update on solicitudes_presta
 
 -- =====================================================================
 -- 5. KPI MENSUAL (devuelve solo cantidades, nunca datos personales)
--- Misma lógica que src/services/kpi.js
+-- La pantalla de Indicadores muestra estos conteos con el semáforo de src/services/kpi.js
 -- =====================================================================
 
 create or replace function kpi_mes(p_mes date) returns json
@@ -653,10 +767,18 @@ end $$;
 revoke execute on all functions in schema public from anon, public;
 grant execute on function mi_rol, mis_cursos, mi_curso, exigir_rol, es_docente_del_curso, listar_docentes,
   registrar_prestamo, registrar_devolucion, cancelar_prestamo, registrar_incidencia, resolver_incidencia,
-  ajustar_stock, actualizar_reposicion, kpi_mes,
+  ajustar_stock, guardar_herramienta, actualizar_reposicion, kpi_mes,
   autorizar_solicitud, rechazar_solicitud, crear_autorizacion_clase, cancelar_autorizacion_clase to authenticated;
 -- Supabase da permiso a "authenticated" sobre toda función nueva: a las internas se lo sacamos
-revoke execute on function generar_codigo_retiro, proteger_solicitud_alumno, crear_perfil from authenticated;
+revoke execute on function generar_codigo_retiro, proteger_solicitud_alumno, crear_perfil, proteger_admin, unidades_fuera from authenticated;
+
+-- Permisos por COLUMNA: las cantidades de stock solo cambian con las funciones de arriba
+-- (préstamo, devolución, ajuste, alta/edición), nunca con un update directo desde la app.
+revoke insert, update on herramientas from anon, authenticated;
+grant update (activo) on herramientas to authenticated; -- baja / reactivación (la política exige admin)
+-- Perfiles: se crean solo con el alta de usuarios (función admin-usuarios); el admin edita estos datos.
+revoke insert, update on perfiles from anon, authenticated;
+grant update (nombre, dni, rol, curso, cursos, taller_id, activo) on perfiles to authenticated;
 
 -- =====================================================================
 -- 6. POLÍTICAS DE ACCESO (RLS)
@@ -694,10 +816,10 @@ create policy "perfiles: consultar" on perfiles for select to authenticated usin
 );
 create policy "perfiles: admin modifica" on perfiles for update to authenticated using (mi_rol() = 'admin');
 
--- Herramientas: todos consultan; alta y modificación solo admin
--- (el pañolero cambia stock y estado mediante la función ajustar_stock)
+-- Herramientas: todos consultan. Alta y modificación con guardar_herramienta (admin);
+-- el pañolero cambia stock y estado con ajustar_stock. El update directo solo sirve
+-- para dar de baja / reactivar (permiso de columna "activo").
 create policy "herramientas: consultar" on herramientas for select to authenticated using (true);
-create policy "herramientas: admin crea" on herramientas for insert to authenticated with check (mi_rol() = 'admin');
 create policy "herramientas: admin modifica" on herramientas for update to authenticated using (mi_rol() = 'admin');
 
 -- Préstamos: admin y pañolero todos; docente los de sus cursos; alumno los propios.
@@ -730,14 +852,15 @@ create policy "solicitudes: consultar" on solicitudes_prestamo for select to aut
   or (mi_rol() = 'docente' and alumno_id is not null and curso = any (mis_cursos()))
 );
 create policy "solicitudes: docente crea" on solicitudes_prestamo for insert to authenticated with check (
-  mi_rol() = 'docente' and docente_id = auth.uid() and alumno_id is null and estado = 'pendiente' and fecha_clase >= current_date
+  mi_rol() = 'docente' and docente_id = auth.uid() and alumno_id is null and estado = 'pendiente'
+  and fecha = current_date and fecha_clase >= current_date and prestamo_id is null
 );
 create policy "solicitudes: alumno pide" on solicitudes_prestamo for insert to authenticated with check (
   mi_rol() = 'alumno' and alumno_id = auth.uid() and estado = 'esperando_autorizacion'
-  and curso = mi_curso() and es_docente_del_curso(docente_id, curso)
+  and curso = mi_curso() and es_docente_del_curso(docente_id, curso) and fecha = current_date
   and cantidad <= (select h.cantidad_total from herramientas h where h.id = herramienta_id and h.activo)
   and autorizado_por is null and fecha_autorizacion is null and vence is null and codigo_retiro is null
-  and cantidad_autorizada is null and prestamo_id is null
+  and cantidad_autorizada is null and prestamo_id is null and respuesta is null and fecha_limite is null
 );
 create policy "solicitudes: panol responde" on solicitudes_prestamo for update to authenticated
   using (mi_rol() in ('admin', 'panolero') and alumno_id is null and estado = 'pendiente')
@@ -773,3 +896,25 @@ create policy "tareas: admin modifica" on tareas for update to authenticated usi
 create policy "actas: consultar" on actas for select to authenticated using (mi_rol() in ('admin', 'panolero', 'docente'));
 create policy "actas: admin crea" on actas for insert to authenticated with check (mi_rol() = 'admin');
 create policy "actas: admin modifica" on actas for update to authenticated using (mi_rol() = 'admin');
+
+-- =====================================================================
+-- 7. ZONA HORARIA DE LAS FUNCIONES
+-- Cada función trabaja con el día de Argentina aunque la conexión venga en UTC.
+-- =====================================================================
+do $$
+declare
+  f record;
+begin
+  for f in
+    select p.oid::regprocedure as firma
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.prokind = 'f' and p.proname = any (array[
+      'mi_rol', 'mis_cursos', 'exigir_rol', 'mi_curso', 'es_docente_del_curso', 'listar_docentes', 'crear_perfil',
+      'proteger_admin', 'registrar_prestamo', 'registrar_devolucion', 'cancelar_prestamo', 'registrar_incidencia',
+      'resolver_incidencia', 'unidades_fuera', 'ajustar_stock', 'guardar_herramienta', 'actualizar_reposicion',
+      'generar_codigo_retiro', 'autorizar_solicitud', 'rechazar_solicitud', 'crear_autorizacion_clase',
+      'cancelar_autorizacion_clase', 'proteger_solicitud_alumno', 'kpi_mes'])
+  loop
+    execute format('alter function %s set timezone to %L', f.firma, 'America/Argentina/Buenos_Aires');
+  end loop;
+end $$;

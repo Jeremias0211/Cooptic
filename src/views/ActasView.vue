@@ -3,7 +3,6 @@
 // fecha, participantes, temas, decisiones, responsables y plazos.
 import { ref, reactive, computed, onMounted } from 'vue'
 import Cargando from '../components/Cargando.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import Modal from '../components/Modal.vue'
 import Campo from '../components/Campo.vue'
 import { api } from '../services/api'
@@ -72,7 +71,6 @@ async function guardar() {
         <p>Registro de acuerdos de CoopTIC (Reglamento, Cap. VI).</p>
       </div>
       <div class="acciones">
-        <EtiquetaPrueba />
         <button v-if="gestiona" class="primario" @click="abrir()">+ Nueva acta</button>
       </div>
     </div>

@@ -4,17 +4,15 @@
 // No muestra datos personales: solo cantidades.
 import { ref, computed, onMounted, watch } from 'vue'
 import Cargando from '../components/Cargando.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import { api } from '../services/api'
 import { tiene } from '../store/sesion'
-import { DEFINICION_KPI, SIMULACION_ACTIVIDAD, evaluar } from '../services/kpi'
+import { DEFINICION_KPI, evaluar } from '../services/kpi'
 import { mesActual, ultimosMeses, nombreMes, formatear, hoyISO } from '../utils/fechas'
 import { estadoStock } from '../utils/estados'
 
 const completo = tiene('verTableroKpi')
 const meses = ultimosMeses(6)
 const mes = ref(mesActual())
-const fuente = ref('sistema')
 const cargando = ref(true)
 const error = ref('')
 const conteos = ref(null)
@@ -39,7 +37,7 @@ async function cargar() {
 }
 
 const filas = computed(() => {
-  const datos = fuente.value === 'simulacion' ? SIMULACION_ACTIVIDAD : conteos.value
+  const datos = conteos.value
   if (!datos) return []
   return DEFINICION_KPI.map((k) => ({ ...k, ...datos[k.clave], resultado: evaluar(datos[k.clave], k.meta) }))
 })
@@ -61,17 +59,12 @@ const resumen = computed(() => {
         <p v-if="completo">Los cuatro indicadores de la precooperativa en un solo lugar. Se revisa una vez por mes.</p>
         <p v-else>Versión resumida para usuarios de los talleres.</p>
       </div>
-      <EtiquetaPrueba />
     </div>
 
     <template v-if="completo">
       <div class="filtros" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr))">
-        <select v-model="mes" aria-label="Mes" :disabled="fuente === 'simulacion'">
+        <select v-model="mes" aria-label="Mes">
           <option v-for="m in meses" :key="m" :value="m">{{ nombreMes(m) }}</option>
-        </select>
-        <select v-model="fuente" aria-label="Fuente de datos">
-          <option value="sistema">Datos registrados en el sistema</option>
-          <option value="simulacion">Simulación de la actividad (ficticia)</option>
         </select>
       </div>
 
@@ -79,9 +72,8 @@ const resumen = computed(() => {
       <div v-else-if="error" class="aviso error">{{ error }}</div>
       <template v-else>
         <div class="aviso info">
-          <strong>Período:</strong> {{ fuente === 'simulacion' ? 'mes simulado (actividad KPI)' : nombreMes(mes) }} ·
+          <strong>Período:</strong> {{ nombreMes(mes) }} ·
           <strong>Actualizado:</strong> {{ actualizado }}
-          <span v-if="fuente === 'simulacion'"> · Valores ficticios del documento de la actividad, solo para practicar la lectura.</span>
         </div>
 
         <div class="tabla-envoltorio tarjeta" style="padding: 0">

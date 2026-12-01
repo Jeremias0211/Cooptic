@@ -3,7 +3,6 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import Cargando from '../components/Cargando.vue'
 import EstadoBadge from '../components/EstadoBadge.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import Modal from '../components/Modal.vue'
 import Campo from '../components/Campo.vue'
 import { api } from '../services/api'
@@ -89,7 +88,6 @@ async function confirmarCancelacion() {
         <p v-else>Historial completo. Los préstamos no se borran: se devuelven o se cancelan.</p>
       </div>
       <div class="acciones">
-        <EtiquetaPrueba />
         <RouterLink v-if="gestiona" to="/prestamos/nuevo" class="boton primario">+ Nuevo préstamo</RouterLink>
       </div>
     </div>

@@ -5,7 +5,6 @@
 import { ref, computed, onMounted } from 'vue'
 import Cargando from '../components/Cargando.vue'
 import EstadoBadge from '../components/EstadoBadge.vue'
-import EtiquetaPrueba from '../components/EtiquetaPrueba.vue'
 import { api } from '../services/api'
 import { estadoStock } from '../utils/estados'
 import { hoyISO, sumarDias, ultimosMeses, nombreMes, formatear } from '../utils/fechas'
@@ -106,7 +105,6 @@ const promedioCantidad = computed(() =>
         <p>Para decidir qué reponer y detectar problemas en préstamos y devoluciones.</p>
       </div>
       <div class="acciones">
-        <EtiquetaPrueba />
         <select v-model="periodo" aria-label="Período" style="width: auto">
           <option value="30">Últimos 30 días</option>
           <option value="90">Últimos 90 días</option>
