@@ -1,0 +1,40 @@
+# El plan gratuito de Supabase pausa el proyecto después de 7 días sin uso, y mientras
+# está pausado nadie puede iniciar sesión en https://cooptic.onrender.com.
+# Este workflow hace una consulta liviana cada 3 días para que no se pause.
+# Si Supabase no responde (por ejemplo, porque ya estaba pausado), la ejecución falla
+# y GitHub le manda un aviso por correo al dueño del repositorio.
+#
+# Requisito: el secreto SUPABASE_ANON_KEY (la clave pública anon/publishable, la misma del .env)
+# en GitHub → Settings → Secrets and variables → Actions.
+name: Mantener Supabase activo
+
+on:
+  schedule:
+    - cron: '0 13 */3 * *'   # 10:00 de Argentina, cada 3 días
+  workflow_dispatch:          # también se puede ejecutar a mano desde la pestaña Actions
+
+permissions:
+  contents: read
+
+jobs:
+  consultar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Consultar la base de datos
+        env:
+          SUPABASE_URL: https://gquumdjzdiexorewooea.supabase.co
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::Falta el secreto SUPABASE_ANON_KEY (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+          codigo=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 --retry 2 \
+            "$SUPABASE_URL/rest/v1/talleres?select=id&limit=1" \
+            -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY")
+          echo "Respuesta de Supabase: $codigo"
+          if [ "$codigo" != "200" ]; then
+            echo "::error::Supabase respondió $codigo. Si el proyecto está pausado, reactivarlo en supabase.com (Restore project)."
+            exit 1
+          fi

@@ -16,9 +16,18 @@ La aplicación se publica como **sitio estático** en Render (plan gratuito), co
 
 Cada vez que se sube un cambio a `master`, Render vuelve a publicar solo.
 
-**Importante:** el plan gratuito de Supabase **pausa el proyecto después de 7 días sin uso**. Si el sitio
-muestra errores de conexión, hay que entrar a supabase.com y tocar *Restore project*. Para el uso diario
-del pañol esto no pasa, porque el sistema se usa todos los días.
+**Importante:** el plan gratuito de Supabase **pausa el proyecto después de 7 días sin uso**. Para evitarlo,
+el workflow `.github/workflows/mantener-supabase-activo.yml` hace una consulta liviana cada 3 días.
+Para que funcione:
+
+1. En GitHub → Settings → Secrets and variables → Actions → **New repository secret**, crear
+   `SUPABASE_ANON_KEY` con la clave pública anon (la misma del `.env`).
+2. El workflow tiene que estar en la rama `master` (GitHub solo ejecuta los programados desde la rama principal).
+3. Probarlo una vez: pestaña **Actions** → *Mantener Supabase activo* → **Run workflow**.
+
+Si alguna vez falla, GitHub avisa por correo: entrar a supabase.com y tocar *Restore project*.
+GitHub desactiva los workflows programados si el repositorio pasa 60 días sin cambios; en ese caso se
+vuelven a activar desde la pestaña Actions.
 
 ## 2. Prueba en varios dispositivos
 
